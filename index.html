@@ -21,6 +21,7 @@ nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#1b2027}
 nav button{margin:0;border-radius:0;background:none;font-size:12px;color:#9aa4b2;padding:14px 2px}
 nav button.on{color:#6ea0ff}
 small{color:#9aa4b2}
+article{line-height:1.65;padding:4px 2px}article h2{font-size:1.25em}
 pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
 .row{display:flex;gap:8px}
 </style>
@@ -46,6 +47,17 @@ pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
   <div id="done"></div>
   <small>Tarjima paytida ilovani yopmang va boshqa ilovaga o'tmang. Uzilib qolsa, "Tarix"dan davom ettiring.</small>
  </div>
+</section>
+
+<section id="r">
+ <div class="card">
+  <select id="rbook"></select>
+  <select id="rch" style="margin-top:8px"></select>
+  <div class="row"><button id="rprev" class="sec">← Oldingi</button><button id="rnext" class="sec">Keyingi →</button></div>
+  <div class="row"><button id="rminus" class="sec">A−</button><button id="rplus" class="sec">A+</button></div>
+ </div>
+ <article id="rtext"></article>
+ <button id="rnext2">Keyingi bob →</button>
 </section>
 
 <section id="g">
@@ -88,7 +100,7 @@ pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
 </section>
 
 <nav>
- <button data-t="t" class="on">Tarjima</button><button data-t="g">Lug'at</button><button data-t="h">Tarix</button><button data-t="s">Sozlama</button><button data-t="e">Xato/So'rov</button>
+ <button data-t="t" class="on">Tarjima</button><button data-t="r">O'qish</button><button data-t="g">Lug'at</button><button data-t="h">Tarix</button><button data-t="s">Sozlama</button><button data-t="e">Xato/So'rov</button>
 </nav>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -408,13 +420,40 @@ async function hist(){
  }):[el('div','Hali tarjima yo\'q.','card')]));
 }
 
+/* o'qish */
+let chapters=[];
+function split(all){const out=[];for(const p of all){if(!out.length||(isHead(p)&&out[out.length-1].body.length))out.push({title:'',body:[]});const c=out[out.length-1];if(isHead(p)&&!c.title)c.title=p.replace(/^#+\s*/,'');c.body.push(p)}return out}
+async function reader(move){
+ const jobs=(await idb('readonly',s=>s.getAll())).sort((a,b)=>b.id.localeCompare(a.id));
+ let id=$('rbook').value||get('rbook',null);if(!jobs.some(j=>j.id===id))id=jobs[0]?.id;
+ $('rbook').replaceChildren(...jobs.map(j=>{const o=el('option',j.name);o.value=j.id;return o}));
+ const job=jobs.find(j=>j.id===id);
+ chapters=job?split(ready(job)):[];
+ $('rnext2').hidden=!chapters.length;
+ if(!chapters.length){$('rch').replaceChildren();$('rtext').replaceChildren(el('p','Hali tayyor matn yo\'q.'));return}
+ $('rbook').value=id;set('rbook',id);
+ let i=Math.max(0,Math.min(chapters.length-1,move===undefined?get('pos_'+id,0):move));
+ $('rch').replaceChildren(...chapters.map((c,n)=>el('option',c.title||(n?n+1+'-qism':'Boshlanishi'))));
+ $('rch').selectedIndex=i;set('pos_'+id,i);
+ $('rtext').replaceChildren(...chapters[i].body.map(p=>el(isHead(p)?'h2':'p',p.replace(/^#+\s*/,''))));
+ $('rprev').disabled=i===0;$('rnext').disabled=$('rnext2').disabled=false;
+}
+const go_=async d=>{const before=$('rch').selectedIndex;await reader(before+d);if($('rch').selectedIndex===before)alert('Keyingi bob hali tayyor emas');else scrollTo(0,0)};
+$('rprev').onclick=()=>go_(-1);$('rnext').onclick=$('rnext2').onclick=()=>go_(1);
+$('rch').onchange=()=>{reader($('rch').selectedIndex);scrollTo(0,0)};
+$('rbook').onchange=()=>{set('rbook',$('rbook').value);reader()};
+let font=get('font',17);const applyFont=d=>{font=Math.max(13,Math.min(30,font+d));set('font',font);$('rtext').style.fontSize=font+'px'};
+applyFont(0);$('rminus').onclick=()=>applyFont(-1);$('rplus').onclick=()=>applyFont(1);
+/* ekranga qaytganda uni yana yoqiq tutish */
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&$('go').disabled){try{await navigator.wakeLock?.request('screen')}catch{}}});
+
 /* xato / so'rov */
 $('copy').onclick=async()=>{const t=`So'rov: ${$('req').value}\nModel: ${$('model').value}\nQurilma: ${navigator.userAgent}\nJurnal:\n${get('log',[]).slice(0,15).join('\n')}`;
  try{await navigator.clipboard.writeText(t);alert('Nusxa olindi')}catch{$('req').value=t;alert('Matnni qo\'lda nusxalang')}};
 $('clear').onclick=()=>{set('log',[]);showLog()};
 
 function tab(t){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t))}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab(b.dataset.t);if(b.dataset.t==='h')hist()});
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab(b.dataset.t);if(b.dataset.t==='h')hist();if(b.dataset.t==='r')reader()});
 fillG();showLog();
 </script>
 </body>
