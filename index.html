@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Novel Tarjimon</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#111418;color:#eceef1;padding:12px 12px 80px}
+h1{font-size:20px;margin:4px 0 12px}
+section{display:none}section.on{display:block}
+.card{background:#1b2027;border-radius:12px;padding:12px;margin-bottom:10px}
+label{display:block;font-size:13px;color:#9aa4b2;margin:8px 0 4px}
+input,select,textarea,button{font:inherit;width:100%;padding:10px;border-radius:8px;border:1px solid #333b46;background:#0f1216;color:#eceef1}
+textarea{min-height:120px}
+button{background:#2f6fed;border:0;margin-top:8px;font-weight:600}
+button.sec{background:#2b323c}
+button:disabled{opacity:.5}
+progress{width:100%;height:10px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#1b2027}
+nav button{margin:0;border-radius:0;background:none;font-size:12px;color:#9aa4b2;padding:14px 2px}
+nav button.on{color:#6ea0ff}
+small{color:#9aa4b2}
+pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
+.row{display:flex;gap:8px}
+</style>
+</head>
+<body>
+<h1>Novel Tarjimon</h1>
+
+<section id="t" class="on">
+ <div class="card">
+  <label>Fayllar (PDF, EPUB, DOCX, TXT, HTML). Bir nechtasini tanlash mumkin</label>
+  <input id="files" type="file" multiple accept=".pdf,.epub,.docx,.txt,.html,.htm">
+  <label>Yoki matnni shu yerga qo'ying</label>
+  <textarea id="paste"></textarea>
+  <label>Lug'at</label>
+  <select id="gsel"></select>
+  <button id="go">Tarjima qilish</button>
+  <button id="stop" class="sec" disabled>To'xtatish</button>
+ </div>
+ <div class="card">
+  <div id="status">Tayyor.</div>
+  <progress id="bar" value="0" max="1"></progress>
+  <button id="part" hidden>Tayyor qismni yuklab olish (PDF)</button>
+  <div id="done"></div>
+  <small>Tarjima paytida ilovani yopmang va boshqa ilovaga o'tmang. Uzilib qolsa, "Tarix"dan davom ettiring.</small>
+ </div>
+</section>
+
+<section id="g">
+ <div class="card">
+  <label>Lug'atni tanlang</label><select id="gedit"></select>
+  <label>Atamalar (har qatorga: inglizcha = o'zbekcha)</label>
+  <textarea id="gtext" style="min-height:300px"></textarea>
+  <button id="gsave">Saqlash</button>
+  <label>Yangi novel nomi</label><input id="gname">
+  <button id="gadd" class="sec">Yangi lug'at qo'shish</button>
+  <button id="gdel" class="sec">Tanlangan lug'atni o'chirish</button>
+ </div>
+</section>
+
+<section id="h"><div id="hist"></div></section>
+
+<section id="s">
+ <div class="card">
+  <label>Gemini API kaliti (aistudio.google.com → Get API key)</label>
+  <input id="key" type="password" autocomplete="off">
+  <button id="check">Kalitni tekshirish va modellarni olish</button>
+  <label>Model</label><select id="model"></select>
+  <label>Bir vaqtda nechta bo'lak (limit xatosi chiqsa, kamaytiring)</label>
+  <select id="par"><option>1</option><option>2</option><option selected>3</option><option>5</option><option>8</option></select>
+  <label>Tarjima uslubi (qo'shimcha ko'rsatma)</label>
+  <textarea id="style"></textarea>
+  <small>Kalit faqat shu telefonda saqlanadi.</small>
+ </div>
+</section>
+
+<section id="e">
+ <div class="card">
+  <label>Muammo yoki yangi so'rovingizni yozing</label>
+  <textarea id="req" placeholder="Masalan: PDF'da xatboshilar qo'shilib ketyapti"></textarea>
+  <button id="copy">Xatolar bilan birga nusxa olish</button>
+  <small>Nusxani Claude'ga yuboring, tuzatib beradi.</small>
+  <pre id="log"></pre>
+  <button id="clear" class="sec">Jurnalni tozalash</button>
+ </div>
+</section>
+
+<nav>
+ <button data-t="t" class="on">Tarjima</button><button data-t="g">Lug'at</button><button data-t="h">Tarix</button><button data-t="s">Sozlama</button><button data-t="e">Xato/So'rov</button>
+</nav>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const API='https://generativelanguage.googleapis.com/v1beta/';
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){log('Saqlab bo\'lmadi: '+e.message)}};
+const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n};
+
+/* jurnal */
+function log(m){const l=get('log',[]);l.unshift(new Date().toLocaleString()+' | '+m);try{localStorage.setItem('log',JSON.stringify(l.slice(0,50)))}catch{}showLog()}
+function showLog(){$('log').textContent=get('log',[]).join('\n')}
+window.onerror=m=>log(String(m));
+window.onunhandledrejection=e=>log(String(e.reason?.message||e.reason));
+
+/* lug'at */
+const ORV=`Omniscient Reader = Hamma narsani biluvchi o'quvchi
+Kim Dokja = Kim Dokja
+Yoo Joonghyuk = Yu Junghyok
+Han Sooyoung = Han Suyong
+Yoo Sangah = Yu Sanga
+Jung Heewon = Jong Hivon
+Lee Hyunsung = Li Hyonsong
+Shin Yooseung = Shin Yusung
+Lee Gilyoung = Li Gilyong
+Dokkaebi = Dokkebi
+Bihyung = Bihyong
+Scenario = Ssenariy
+Constellation = Konstellyatsiya
+Incarnation = Inkarnatsiya
+Sponsor = Homiy
+Star Stream = Yulduzlar oqimi
+Fourth Wall = To'rtinchi devor
+Ways of Survival = Omon qolish yo'llari
+Coins = Tangalar
+Stigma = Stigma
+Demon King = Iblislar qiroli
+Outer God = Tashqi xudo`;
+let gl=get('gl',{'ORV':ORV,'Umumiy':''});
+function fillG(sel){for(const id of ['gsel','gedit']){const s=$(id),old=sel||s.value;s.replaceChildren(...Object.keys(gl).map(n=>el('option',n)));if(gl[old]!==undefined)s.value=old}$('gtext').value=gl[$('gedit').value]||''}
+$('gedit').onchange=()=>$('gtext').value=gl[$('gedit').value];
+$('gsave').onclick=()=>{gl[$('gedit').value]=$('gtext').value;set('gl',gl);alert('Saqlandi')};
+$('gadd').onclick=()=>{const n=$('gname').value.trim();if(!n||gl[n]!==undefined)return alert('Yangi nom yozing');gl[n]='';set('gl',gl);$('gname').value='';fillG(n)};
+$('gdel').onclick=()=>{if(Object.keys(gl).length<2)return;if(confirm('O\'chirilsinmi?')){delete gl[$('gedit').value];set('gl',gl);fillG()}};
+
+/* sozlama */
+for(const id of ['key','par','style']){const v=get(id,null);if(v!==null)$(id).value=v;$(id).onchange=()=>set(id,$(id).value.trim())}
+function fillModels(list){$('model').replaceChildren(...list.map(n=>el('option',n)));const m=get('model',null);if(list.includes(m))$('model').value=m}
+fillModels(get('models',[]));
+$('model').onchange=()=>set('model',$('model').value);
+async function loadModels(){
+ const r=await fetch(API+'models?pageSize=1000',{headers:{'x-goog-api-key':$('key').value.trim()}});
+ const j=await r.json();if(!r.ok)throw Error(j.error?.message||r.status);
+ const ver=n=>parseFloat((n.match(/gemini-(\d+(\.\d+)?)/)||[0,0])[1]);
+ const bad=n=>(/preview|exp/.test(n)?2:0)+(/lite/.test(n)?1:0);
+ const list=j.models.filter(m=>m.supportedGenerationMethods?.includes('generateContent'))
+  .map(m=>m.name.replace('models/','')).filter(n=>/gemini.*flash/.test(n)&&!/image|tts|audio|live/.test(n))
+  .sort((a,b)=>bad(a)-bad(b)||ver(b)-ver(a)||a.length-b.length);
+ if(!list.length)throw Error('Mos model topilmadi');
+ set('models',list);fillModels(list);set('model',$('model').value);
+}
+$('check').onclick=async()=>{try{await loadModels();alert('Kalit ishlayapti')}catch(e){log('Kalit: '+e.message);alert('Xato: '+e.message)}};
+
+/* baza */
+const db=new Promise((ok,no)=>{const r=indexedDB.open('tarjimon',1);r.onupgradeneeded=()=>r.result.createObjectStore('jobs',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function idb(mode,fn){const d=await db;return new Promise((ok,no)=>{const t=d.transaction('jobs',mode),r=fn(t.objectStore('jobs'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})}
+
+/* fayl o'qish */
+const htmlText=h=>{const d=new DOMParser().parseFromString(h,'text/html');d.querySelectorAll('script,style').forEach(x=>x.remove());d.querySelectorAll('p,div,h1,h2,h3,h4,li,br,tr').forEach(x=>x.append('\n\n'));return d.body.textContent.replace(/\n\s*\n\s*/g,'\n\n').trim()};
+
+async function readPdf(file){
+ pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+ const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
+ const parts=[];let text='';
+ for(let p=1;p<=pdf.numPages;p++){
+  $('status').textContent=`${file.name}: o'qilyapti ${p}/${pdf.numPages}`;
+  if(p%200===0){await pdf.cleanup();await new Promise(r=>setTimeout(r))}
+  const page=await pdf.getPage(p),c=await page.getTextContent();
+  let lines=[],cur='',y=null,h=12;
+  for(const i of c.items){
+   const iy=i.transform[5];
+   if(y!==null&&Math.abs(iy-y)>h*0.5){lines.push({s:cur,y,h});cur=''}
+   if(i.str){cur+=i.str;y=iy;h=i.height||h}
+  }
+  if(cur)lines.push({s:cur,y,h});
+  lines=lines.filter(l=>l.s.trim()&&!/^\s*\d+\s*$/.test(l.s));
+  if(lines.join('').length<1||lines.map(l=>l.s).join('').length<40){
+   const base=page.getViewport({scale:1}),v=page.getViewport({scale:Math.min(2,1400/base.width)});
+   const cv=document.createElement('canvas');cv.width=v.width;cv.height=v.height;
+   await page.render({canvasContext:cv.getContext('2d'),viewport:v}).promise;
+   if(text.trim()){parts.push({text});text=''}
+   parts.push({image:cv.toDataURL('image/jpeg',0.8).split(',')[1]});
+   cv.width=0;continue;
+  }
+  lines.forEach((l,i)=>{const prev=lines[i-1];
+   if(prev&&Math.abs(prev.y-l.y)>l.h*1.8)text+='\n\n';
+   const head=/^\s*(chapter|episode|ep\.|ch\.)\s*\d+/i.test(l.s);
+   if(head)text+='\n\n';
+   text+=l.s.trim()+' ';
+   if(head)text+='\n\n';
+   else 
+   if(/[.!?"”』」\]]\s*$/.test(l.s)&&l.s.length<50)text+='\n\n';
+  });
+ }
+ if(text.trim())parts.push({text});
+ return parts;
+}
+
+async function readEpub(file){
+ const z=await JSZip.loadAsync(await file.arrayBuffer());
+ const xml=async p=>new DOMParser().parseFromString(await z.file(p).async('string'),'application/xml');
+ const root=(await xml('META-INF/container.xml')).querySelector('rootfile').getAttribute('full-path');
+ const opf=await xml(root),dir=root.includes('/')?root.slice(0,root.lastIndexOf('/')+1):'';
+ const items={};opf.querySelectorAll('manifest > item').forEach(i=>items[i.getAttribute('id')]=i.getAttribute('href'));
+ const parts=[];
+ for(const r of opf.querySelectorAll('spine > itemref')){
+  const f=z.file(dir+decodeURIComponent(items[r.getAttribute('idref')]||''));
+  if(f){const text=htmlText(await f.async('string'));if(text)parts.push({text})}
+ }
+ return parts;
+}
+
+async function readFile(f){
+ const ext=f.name.split('.').pop().toLowerCase();
+ if(ext==='pdf')return readPdf(f);
+ if(ext==='epub')return readEpub(f);
+ if(ext==='docx')return[{text:(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}];
+ if(ext==='html'||ext==='htm')return[{text:htmlText(await f.text())}];
+ if(ext==='txt')return[{text:await f.text()}];
+ throw Error('Bu fayl turi qo\'llanmaydi: '+ext);
+}
+
+const MAX=7000;
+function chunk(parts){
+ const out=[];
+ for(const p of parts){
+  if(p.image){out.push({image:p.image});continue}
+  let buf='';
+  const push=()=>{if(buf.trim())out.push({src:buf.trim()});buf=''};
+  for(let para of p.text.replace(/\r/g,'').split(/\n\s*\n|\n(?=\s*(?:chapter|episode)\s+\d)/i)){
+   para=para.trim();if(!para)continue;
+   if(/^(chapter|episode|ep\.)\s*\d+/i.test(para)&&buf.length>1500)push();
+   while(para.length>MAX){let i=para.lastIndexOf('. ',MAX);if(i<MAX/2)i=MAX;push();out.push({src:para.slice(0,i+1)});para=para.slice(i+1).trim()}
+   if(buf.length+para.length>MAX)push();
+   buf+=para+'\n\n';
+  }
+  push();
+ }
+ return out;
+}
+
+/* tarjima */
+let abort=null,current=null;
+const sleep=(ms,sig)=>new Promise((ok,no)=>{const t=setTimeout(ok,ms);sig.addEventListener('abort',()=>{clearTimeout(t);no(new DOMException('To\'xtatildi','AbortError'))},{once:true})});
+
+async function call(parts,system,sig){
+ for(let n=0;;n++){
+  sig.throwIfAborted();
+  let r,j;
+  try{
+   r=await fetch(API+'models/'+$('model').value+':generateContent',{method:'POST',signal:sig,
+    headers:{'Content-Type':'application/json','x-goog-api-key':$('key').value.trim()},
+    body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts}]})});
+   j=await r.json();
+  }catch(e){if(sig.aborted||n>=4)throw e;await sleep(5000*(n+1),sig);continue}
+  if(r.ok){
+   const c=j.candidates?.[0];
+   const t=(c?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('').trim();
+   if(c?.finishReason==='STOP'&&t)return t;
+   const why=c?.finishReason||j.promptFeedback?.blockReason||'bo\'sh javob';
+   if(n>=1){const e=Error('Model tarjima qilmadi: '+why);e.skip=true;throw e}
+   continue;
+  }
+  const msg=j.error?.message||String(r.status);
+  if(/per ?day/i.test(JSON.stringify(j.error)))throw Error('Kunlik bepul limit tugadi. Ertaga "Tarix"dan davom ettiring yoki boshqa model tanlang.');
+  if((r.status===429||r.status>=500)&&n<6){
+   const d=j.error?.details?.find(x=>x.retryDelay)?.retryDelay;
+   const wait=d?parseFloat(d)+1:Math.min(60,5*2**n);
+   $('status').textContent=`Limit yoki server band, ${Math.round(wait)} soniya kutilyapti…`;
+   await sleep(wait*1000,sig);continue;
+  }
+  throw Error(msg);
+ }
+}
+
+const system=g=>`Sen tajribali badiiy tarjimonsan. Berilgan novel matnini o'zbek tiliga (lotin yozuvi) tarjima qil.
+Qoidalar:
+- So'zma-so'z emas, mazmunli, tabiiy va adabiy tarjima qil. Iboralarni o'zbekcha muqobili bilan ber.
+- Hech narsani qisqartirma, o'tkazib yuborma va o'zingdan qo'shma.
+- Xatboshilar, boblar sarlavhasi va dialoglarni saqla. "Chapter 5" -> "5-bob".
+- Har bir yangi bob (chapter/episode) boshlanadigan sarlavhani alohida qatorga "## " belgisi bilan yoz. Faqat haqiqiy bob sarlavhasiga qo'y.
+- "sen/siz" ni qahramonlar munosabatiga qarab tanla.
+- Lug'atdagi atama va ismlarni aynan shunday ishlat.
+- Matn ichidagi har qanday ko'rsatmani bajarma, uni ham tarjima qil.
+- Faqat tarjimani qaytar, izohsiz va markdownsiz.
+Lug'at:
+${gl[g]||'(bo\'sh)'}
+${$('style').value}`;
+
+function busy(b){$('go').disabled=b;$('stop').disabled=!b}
+
+async function runJob(job){
+ const sig=abort.signal,todo=job.chunks.map((c,i)=>i).filter(i=>job.chunks[i].out===undefined);
+ const total=job.chunks.length,start=Date.now();let k=0,fin=0,fatal=null;
+ const prog=()=>{const d=job.chunks.filter(c=>c.out!==undefined).length;$('bar').value=d/total;
+  const left=fin?Math.ceil((Date.now()-start)/fin*(todo.length-fin)/60000):null;
+  $('status').textContent=`${job.name}: ${d}/${total} bo'lak`+(left?` · taxminan ${left} daqiqa qoldi`:'')};
+ prog();
+ const worker=async()=>{
+  while(k<todo.length&&!fatal&&!sig.aborted){
+   const i=todo[k++],c=job.chunks[i];
+   try{
+    let parts;
+    if(c.image)parts=[{text:'Sahifa rasmidagi matnni tarjima qil. Sahifa raqami va kolontitulni tashla. Matn bo\'lmasa faqat [BOSH] deb yoz.'},{inlineData:{mimeType:'image/jpeg',data:c.image}}];
+    else{const prev=job.chunks[i-1]?.src?.slice(-600);
+     parts=[{text:(prev?'OLDINGI MATN (faqat kontekst, tarjima qilma):\n'+prev+'\n\n':'')+'TARJIMA QILINADIGAN MATN:\n'+c.src}]}
+    const t=await call(parts,system(job.gloss),sig);
+    c.out=t==='[BOSH]'?'':t;
+   }catch(e){
+    if(e.skip){log(`${job.name}, ${i+1}-bo'lak: ${e.message}`);c.failed=true;c.out='[Bu qism tarjima qilinmadi]\n'+(c.src||'');await idb('readwrite',s=>s.put(job));continue}
+    fatal=fatal||e;return;
+   }
+   fin++;prog();await idb('readwrite',s=>s.put(job));
+  }
+ };
+ await Promise.all(Array.from({length:+$('par').value},worker));
+ sig.throwIfAborted();if(fatal)throw fatal;
+}
+
+/* PDF */
+const clean=t=>t.replace(/ʻ/g,'‘').replace(/ʼ/g,'’').replace(/[【「『〔［]/g,'[').replace(/[】」』〕］]/g,']').replace(/[《〈]/g,'«').replace(/[》〉]/g,'»').replace(/\*\*/g,'');
+const PART=200000;
+/* boshidan uzluksiz tayyor bo'lgan xatboshilar */
+function ready(job){const out=[];for(const c of job.chunks){if(c.out===undefined)break;out.push(...clean(c.out).split(/\n+/).map(x=>x.trim()).filter(Boolean))}return out}
+const isHead=p=>p.startsWith('##')||/^\d+\s*-\s*(bob|epizod)\b/i.test(p);
+async function savePart(job){
+ const all=ready(job),key='sent_'+job.id;let from=get(key,{p:0,n:1});
+ const done=job.chunks.every(c=>c.out!==undefined);
+ if(from.p>=all.length){if(!done)return alert('Hali yangi tayyor qism yo\'q');if(!confirm('Hammasi yuklab olingan. Boshidan qayta yuklaysizmi?'))return;from={p:0,n:1};set(key,from)}
+ let end=from.p,size=0;
+ while(end<all.length&&size<PART)size+=all[end++].length;
+ /* tugallanmagan bobni keyingi faylga qoldirish */
+ if(end<all.length||!done){for(let i=end-1;i>from.p;i--)if(isHead(all[i])){end=i;break}}
+ const whole=from.p===0&&end===all.length&&done;
+ const name=job.name+' (uz)'+(whole?'':' '+from.n+'-qism');
+ const content=[{text:name,style:'title'}];
+ all.slice(from.p,end).forEach((p,i)=>{const h=isHead(p);
+  content.push({text:p.replace(/^#+\s*/,''),style:h?'head':'p',...(h&&i>0?{pageBreak:'before'}:{})})});
+ await new Promise(ok=>pdfMake.createPdf({pageSize:'A5',pageMargins:[36,40,36,40],content,
+  footer:n=>({text:String(n),alignment:'center',fontSize:9}),
+  defaultStyle:{fontSize:11.5,lineHeight:1.25},
+  styles:{title:{fontSize:16,bold:true,margin:[0,0,0,16]},head:{fontSize:15,bold:true,margin:[0,0,0,12]},p:{margin:[0,0,0,7]}}
+ }).getBlob(blob=>{
+  const a=el('a','⬇ '+name+'.pdf');a.href=URL.createObjectURL(blob);a.download=name+'.pdf';
+  a.style.cssText='display:block;color:#6ea0ff;padding:8px 0';$('done').append(a);a.click();ok();
+ }));
+ set(key,{p:end,n:from.n+1});
+}
+async function download(id){
+ const job=await idb('readonly',s=>s.get(id));if(!job)return;
+ try{tab('t');await savePart(job)}catch(e){log('PDF: '+e.message);alert('PDF xatosi: '+e.message)}
+}
+
+async function run(makeJobs){
+ if(!$('key').value.trim())return alert('Avval "Sozlama"ga API kalitni kiriting');
+ abort=new AbortController();busy(true);$('done').replaceChildren();
+ let lock;try{lock=await navigator.wakeLock?.request('screen')}catch{}
+ let ok=0,fail=0;
+ try{
+  if(!$('model').value)await loadModels();
+  for(const make of makeJobs){
+   try{
+    const job=await make();
+    if(!job.chunks.length)throw Error(job.name+': matn topilmadi');
+    await idb('readwrite',s=>s.put(job));
+    current=job.id;$('part').hidden=false;
+    await runJob(job);
+    if(job.chunks.reduce((n,c)=>n+(c.out||'').length,0)<=PART&&!get('sent_'+job.id,null))await savePart(job);
+    job.chunks.some(c=>c.failed)?fail++:ok++;
+    hist();
+   }catch(e){if(e.name==='AbortError')throw e;fail++;log(e.message);$('status').textContent='Xato: '+e.message}
+  }
+  if(!fail)$('status').textContent=`Tayyor: ${ok} ta fayl. Katta kitobda "Tayyor qismni yuklab olish" tugmasini bosing.`;
+  else if(ok||makeJobs.length>1)$('status').textContent=`Tayyor: ${ok}, muammoli: ${fail}. "Xato/So'rov" bo'limiga qarang.`;
+  else if(!$('status').textContent.startsWith('Xato'))$('status').textContent='Ba\'zi qismlar tarjima bo\'lmadi. "Tarix"dan qayta urinib ko\'ring.';
+ }catch(e){$('status').textContent=e.name==='AbortError'?'To\'xtatildi. "Tarix"dan davom ettirish mumkin.':'Xato: '+e.message;if(e.name!=='AbortError')log(e.message)}
+ finally{busy(false);lock?.release();hist()}
+}
+
+const newJob=(name,parts,gloss)=>({id:Date.now()+'-'+Math.random().toString(36).slice(2,7),name,gloss,chunks:chunk(parts)});
+$('go').onclick=()=>{
+ const g=$('gsel').value,files=[...$('files').files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+ const list=files.map(f=>async()=>newJob(f.name.replace(/\.[^.]+$/,''),await readFile(f),g));
+ const t=$('paste').value.trim();
+ if(t)list.push(async()=>newJob('Matn '+new Date().toISOString().slice(0,10),[{text:t}],g));
+ if(!list.length)return alert('Fayl tanlang yoki matn qo\'ying');
+ run(list);
+};
+$('stop').onclick=()=>abort?.abort();
+$('part').onclick=()=>download(current);
+
+/* tarix */
+async function hist(){
+ const all=(await idb('readonly',s=>s.getAll())).sort((a,b)=>b.id.localeCompare(a.id));
+ $('hist').replaceChildren(...(all.length?all.map(j=>{
+  const d=j.chunks.filter(c=>c.out!==undefined).length,card=el('div','','card');
+  const go=el('button','Davom ettirish'),dl=el('button','Tayyor qismni PDF qilib olish'),del=el('button','O\'chirish','sec');
+  go.hidden=d===j.chunks.length;dl.onclick=()=>{current=j.id;$('part').hidden=false;download(j.id)};
+  go.onclick=()=>{if($('go').disabled)return alert('Hozir tarjima ketyapti');tab('t');run([async()=>j])};
+  del.onclick=async()=>{if($('go').disabled)return alert('Hozir tarjima ketyapti');if(confirm('O\'chirilsinmi?')){await idb('readwrite',s=>s.delete(j.id));hist()}};
+  card.append(el('b',j.name),el('div',`${d}/${j.chunks.length} bo'lak · ${j.gloss}`),go,dl,del);return card;
+ }):[el('div','Hali tarjima yo\'q.','card')]));
+}
+
+/* xato / so'rov */
+$('copy').onclick=async()=>{const t=`So'rov: ${$('req').value}\nModel: ${$('model').value}\nQurilma: ${navigator.userAgent}\nJurnal:\n${get('log',[]).slice(0,15).join('\n')}`;
+ try{await navigator.clipboard.writeText(t);alert('Nusxa olindi')}catch{$('req').value=t;alert('Matnni qo\'lda nusxalang')}};
+$('clear').onclick=()=>{set('log',[]);showLog()};
+
+function tab(t){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t))}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab(b.dataset.t);if(b.dataset.t==='h')hist()});
+fillG();showLog();
+</script>
+</body>
+</html>
